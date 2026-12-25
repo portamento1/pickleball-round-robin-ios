@@ -1,0 +1,55 @@
+import Foundation
+
+/// Maps named players onto `RoundRobinScheduler` and back to UUID-backed models.
+public struct ScheduleService: Sendable {
+    public static let roundCount = 8
+    public static let minimumPlayers = 4
+
+    public init() {}
+
+    /// Generates an 8-round doubles schedule using every available court (`N / 4`).
+    /// When `seed` is `nil`, a fresh random seed is chosen so Regenerate yields a new draw.
+    public func generate(players: [Player], seed: UInt64? = nil) throws -> Schedule {
+        let n = players.count
+        guard n >= Self.minimumPlayers else {
+            throw ScheduleServiceError.insufficientPlayers(minimum: Self.minimumPlayers, actual: n)
+        }
+
+        let resolvedSeed = seed ?? UInt64.random(in: UInt64.min...UInt64.max)
+        var options = RRSchedulerOptions()
+        options.seed = resolvedSeed
+
+        let courts = n / 4
+        let raw = try RoundRobinScheduler.generate(
+            playerCount: n,
+            courts: courts,
+            rounds: Self.roundCount,
+            options: options
+        )
+
+        let rounds: [Round] = raw.rounds.map { rrRound in
+            let matches: [CourtMatch] = rrRound.matches.map { match in
+                CourtMatch(
+                    court: match.court,
+                    teamA: Team(
+                        player1: players[match.team1[0]],
+                        player2: players[match.team1[1]]
+                    ),
+                    teamB: Team(
+                        player1: players[match.team2[0]],
+                        player2: players[match.team2[1]]
+                    )
+                )
+            }
+            let byes = rrRound.byes.map { players[$0] }
+            return Round(number: rrRound.number, matches: matches, byes: byes)
+        }
+
+        return Schedule(
+            players: players,
+            rounds: rounds,
+            seed: raw.seed,
+            stats: raw.stats
+        )
+    }
+}
