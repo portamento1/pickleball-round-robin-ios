@@ -119,17 +119,27 @@ struct RoundScheduleView: View {
 
 struct CourtCard: View {
     let match: CourtMatch
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("COURT \(match.court)")
-                .font(.caption.weight(.heavy))
-                .tracking(1.2)
-                .foregroundStyle(Theme.courtGreen)
-            ViewThatFits(in: .horizontal) {
-                matchLine(scale: 1)
-                matchLine(scale: 0.8)
-                truncatedMatchLine
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tint)
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    teamStack(match.teamA, alignment: .leading)
+                    vsPill
+                    teamStack(match.teamB, alignment: .leading)
+                }
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    teamStack(match.teamA, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    vsPill
+                    teamStack(match.teamB, alignment: .trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
         }
         .padding(16)
@@ -143,41 +153,33 @@ struct CourtCard: View {
         .accessibilityLabel(voiceOverLabel)
     }
 
-    private func matchLine(scale: CGFloat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            teamText(match.teamA)
-            Text("vs")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            teamText(match.teamB)
-        }
-        .scaleEffect(scale, anchor: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var truncatedMatchLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            teamText(match.teamA)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Text("vs")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            teamText(match.teamB)
-                .lineLimit(1)
-                .truncationMode(.middle)
+    private func teamStack(_ team: Team, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            partnerName(team.player1.name)
+            partnerName(team.player2.name)
         }
     }
 
-    private func teamText(_ team: Team) -> some View {
-        Text("\(team.player1.name) & \(team.player2.name)")
+    private func partnerName(_ name: String) -> some View {
+        Text(name)
             .font(.title2.weight(.bold))
             .foregroundStyle(.primary)
+            .lineLimit(1)
             .minimumScaleFactor(0.8)
+            .truncationMode(.tail)
+    }
+
+    private var vsPill: some View {
+        Text("vs")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.quaternary, in: Capsule())
     }
 
     private var voiceOverLabel: String {
-        "Court \(match.court), \(match.teamA.player1.name) and \(match.teamA.player2.name) versus \(match.teamB.player1.name) and \(match.teamB.player2.name)"
+        "Court \(match.court). \(match.teamA.player1.name) and \(match.teamA.player2.name) versus \(match.teamB.player1.name) and \(match.teamB.player2.name)."
     }
 }
 
