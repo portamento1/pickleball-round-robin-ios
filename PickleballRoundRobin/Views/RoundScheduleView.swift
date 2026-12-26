@@ -27,40 +27,52 @@ struct RoundScheduleView: View {
     }
 
     private var roundPills: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(1...8, id: \.self) { number in
-                    let selected = store.session.selectedRound == number
-                    let isCurrent = store.session.currentRoundMarker == number
-                    Button {
-                        store.selectRound(number)
-                        Haptics.light()
-                    } label: {
-                        VStack(spacing: 4) {
-                            Text("\(number)")
-                                .font(.headline.monospacedDigit())
-                                .frame(minWidth: Theme.minTap, minHeight: 36)
-                            Circle()
-                                .fill(isCurrent ? Theme.courtGreen : Color.clear)
-                                .frame(width: 6, height: 6)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(1...Copy.roundCount, id: \.self) { number in
+                        let selected = store.session.selectedRound == number
+                        let isCurrent = store.session.currentRoundMarker == number
+                        Button {
+                            store.selectRound(number)
+                            Haptics.light()
+                        } label: {
+                            VStack(spacing: 4) {
+                                Text("\(number)")
+                                    .font(.headline.monospacedDigit())
+                                    .frame(minWidth: Theme.minTap, minHeight: 36)
+                                Circle()
+                                    .fill(isCurrent ? Theme.courtGreen : Color.clear)
+                                    .frame(width: 6, height: 6)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(
+                                selected ? Theme.courtGreen.opacity(0.18) : Color(.secondarySystemBackground),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(selected ? Theme.courtGreen : Color.clear, lineWidth: 2)
+                            )
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .background(
-                            selected ? Theme.courtGreen.opacity(0.18) : Color(.secondarySystemBackground),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(selected ? Theme.courtGreen : Color.clear, lineWidth: 2)
-                        )
+                        .buttonStyle(.plain)
+                        .id(number)
+                        .accessibilityLabel(pillLabel(number: number, selected: selected, current: isCurrent))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(pillLabel(number: number, selected: selected, current: isCurrent))
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+            .scrollIndicators(.hidden)
+            .onAppear {
+                proxy.scrollTo(store.session.selectedRound, anchor: .center)
+            }
+            .onChange(of: store.session.selectedRound) { _, newValue in
+                withAnimation {
+                    proxy.scrollTo(newValue, anchor: .center)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
         }
     }
 
@@ -77,13 +89,13 @@ struct RoundScheduleView: View {
             .disabled(store.session.selectedRound <= 1)
 
             Button {
-                if store.session.selectedRound >= 8 {
+                if store.session.selectedRound >= Copy.roundCount {
                     store.markDone()
                 } else {
                     store.goToNextRound()
                 }
             } label: {
-                Text(store.session.selectedRound >= 8 ? "Done" : "Next Round")
+                Text(store.session.selectedRound >= Copy.roundCount ? "Done" : "Next Round")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 52)
             }
@@ -95,10 +107,13 @@ struct RoundScheduleView: View {
     }
 
     private func pillLabel(number: Int, selected: Bool, current: Bool) -> String {
-        var parts = ["Round \(number)"]
-        if current { parts.append("current round") }
-        if selected { parts.append("selected") }
-        return parts.joined(separator: ", ")
+        if current {
+            return "Round \(number) of \(Copy.roundCount), current"
+        }
+        if selected {
+            return "Round \(number) of \(Copy.roundCount), selected"
+        }
+        return "Round \(number) of \(Copy.roundCount)"
     }
 }
 

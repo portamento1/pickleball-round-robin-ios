@@ -31,7 +31,7 @@ struct ScheduleView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Schedule")
+            .navigationTitle(Copy.roundTitle(store.session.selectedRound))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -67,13 +67,11 @@ struct ScheduleView: View {
             .sheet(isPresented: $showEditPlayers) {
                 EditPlayersSheet()
             }
-            .alert("Regenerate all 8 rounds?", isPresented: $confirmRegenerate) {
+            .alert("Regenerate all 10 rounds? Rounds already played will change.", isPresented: $confirmRegenerate) {
                 Button("Regenerate", role: .destructive) {
                     Task { await store.performRegenerate(offerUndo: false) }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Rounds already played will change.")
             }
             .confirmationDialog("Start a new session?", isPresented: $confirmNewSession, titleVisibility: .visible) {
                 Button("New Session", role: .destructive) {

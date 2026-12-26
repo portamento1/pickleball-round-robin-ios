@@ -95,4 +95,15 @@ final class PlayerNameParserTests: XCTestCase {
         XCTAssertEqual(result.validNames, ["Ann"])
         XCTAssertEqual(result.skippedDuplicates, ["Kim"])
     }
+
+    func testBulkParsedCountIsUsedForFortyPlayerCap() {
+        let existing = (1...38).map { "P\($0)" }
+        let result = PlayerNameParser.parseBulk("Ann, Ben, Cal, P1, , Ann", existing: existing)
+        XCTAssertEqual(result.validNames, ["Ann", "Ben", "Cal"])
+        XCTAssertEqual(result.skippedDuplicates, ["P1", "Ann"])
+        XCTAssertEqual(
+            RosterCapacity.bulkAddMessage(currentCount: existing.count, parsedCount: result.validNames.count),
+            "Maximum 40 players. 2 spots left; remove 1 names to add."
+        )
+    }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import RoundRobinCore
 
 enum Theme {
     static let courtGreen = Color("CourtGreen")
@@ -8,6 +9,8 @@ enum Theme {
 }
 
 enum Copy {
+    static let roundCount = RosterCapacity.roundCount
+
     static func players(_ n: Int) -> String {
         n == 1 ? "1 player" : "\(n) players"
     }
@@ -27,7 +30,11 @@ enum Copy {
     static func summary(players n: Int) -> String {
         let courts = n / 4
         let byes = n % 4
-        return "\(Self.players(n)) · \(Self.courts(courts)) · \(Self.byes(byes))/round · 8 rounds"
+        return "\(Self.players(n)) · \(Self.courts(courts)) · \(Self.byes(byes))/round · \(roundCount) rounds"
+    }
+
+    static func roundTitle(_ round: Int) -> String {
+        "Round \(round) of \(roundCount)"
     }
 }
 
@@ -75,13 +82,13 @@ struct GeneratingOverlay: View {
             VStack(spacing: 14) {
                 ProgressView()
                     .controlSize(.large)
-                Text("Building 8-round schedule…")
+                Text("Building 10-round schedule…")
                     .font(.headline)
             }
             .padding(28)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Building 8-round schedule")
+        .accessibilityLabel("Building 10-round schedule")
     }
 }

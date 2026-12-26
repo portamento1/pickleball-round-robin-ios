@@ -5,6 +5,13 @@
 //  Zero dependencies (Foundation only). Drop this file into an iOS app target.
 //  Players are identified by indices 0..<playerCount and are all treated as equal.
 //
+//  App defaults (David Wright, 2026-12-26): 10 rounds, unlimited courts
+//  (courts = floor(N / 4), byes per round = N % 4), rosters of 4...40 players.
+//
+//      let schedule = try RoundRobinScheduler.generate(playerCount: players.count)
+//      // or, keeping the app's Player identity (App_spec.md 5.1):
+//      let schedule = try RoundRobinScheduler.generate(players: players)   // players[i] <-> index i
+//
 //  Algorithm summary
 //  -----------------
 //  * Byes are a hard invariant. A rotating bye template gives every player a bye
@@ -150,16 +157,44 @@ public struct RRSchedulerOptions: Hashable, Codable, Sendable {
     }
 }
 
+/// A player as the app knows them (`App_spec.md` 5.1: identity is the `id`, never the name).
+/// The scheduler only uses the position in the input array; `id` and `name` are carried
+/// through so results can be mapped back without the scheduler interpreting names.
+public struct RRPlayer: Identifiable, Hashable, Codable, Sendable {
+    public var id: UUID
+    public var name: String
+
+    public init(id: UUID = UUID(), name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
 /// Errors thrown for invalid input.
 public enum RRSchedulerError: Error, Equatable, LocalizedError, Sendable {
     case tooFewPlayers(Int)
+    case tooManyPlayers(Int)
     case invalidCourtCount(Int)
     case invalidRoundCount(Int)
+    /// A name-based input contained an empty or whitespace-only name at this index.
+    case blankPlayerName(Int)
+    /// A `[RRPlayer]` input contained the same `id` twice.
+    case duplicatePlayerID(UUID)
+    /// A resolved schedule was asked to map an index outside the supplied player list.
+    case playerIndexOutOfRange(Int)
 
     public var errorDescription: String? {
         switch self {
         case .tooFewPlayers(let n):
-            return "At least 4 players are required to schedule doubles (got \(n))."
+            return "At least \(RoundRobinScheduler.minPlayers) players are required to schedule doubles (got \(n))."
+        case .tooManyPlayers(let n):
+            return "At most \(RoundRobinScheduler.maxPlayers) players are supported (got \(n))."
+        case .blankPlayerName(let i):
+            return "Player \(i + 1) has a blank name."
+        case .duplicatePlayerID(let id):
+            return "Two players share the same id (\(id.uuidString))."
+        case .playerIndexOutOfRange(let i):
+            return "Player index \(i) is outside the supplied player list."
         case .invalidCourtCount(let c):
             return "At least 1 court is required (got \(c))."
         case .invalidRoundCount(let r):
@@ -172,29 +207,71 @@ public enum RRSchedulerError: Error, Equatable, LocalizedError, Sendable {
 
 /// Generates social doubles round-robin schedules.
 ///
+/// Standard app call: 10 rounds, unlimited courts (`floor(N / 4)` courts, `N % 4` byes).
+///
 ///     var options = RRSchedulerOptions()
 ///     options.seed = 42                       // optional, for reproducibility
-///     let schedule = try RoundRobinScheduler.generate(playerCount: 13, courts: 3, rounds: 9, options: options)
+///     let schedule = try RoundRobinScheduler.generate(playerCount: 13, options: options)
 ///     for round in schedule.rounds {
 ///         for m in round.matches { print("Court \(m.court): \(m.team1) vs \(m.team2)") }
 ///         print("Byes: \(round.byes)")
 ///     }
 ///
-/// The search is CPU-bound; for large sessions call it from a background task, e.g.
-///     let s = try await Task.detached { try RoundRobinScheduler.generate(playerCount: 20, courts: 4, rounds: 10) }.value
+/// Players are indices `0..<playerCount` in the order the app supplied them.
+/// The search is CPU-bound; call it off the main thread, e.g.
+///     let s = try await Task.detached { try RoundRobinScheduler.generate(playerCount: 40) }.value
+///
+/// Determinism: the same player count, courts, rounds, options and seed always produce
+/// the same schedule (SplitMix64). `options.seed == nil` draws a fresh random seed, which
+/// is recorded in `schedule.seed`; Regenerate should pass a new seed or leave it nil.
 public enum RoundRobinScheduler {
 
-    /// Generates a schedule.
+    /// Smallest supported roster.
+    public static let minPlayers = 4
+    /// Largest supported roster.
+    public static let maxPlayers = 40
+    /// Standard number of rounds.
+    public static let defaultRounds = 10
+    /// Version of this scheduler, for schedule metadata and bug reports.
+    public static let version = "2.0.0"
+
+    /// Courts used per round with unlimited courts: `floor(playerCount / 4)`.
+    public static func unlimitedCourts(playerCount: Int) -> Int {
+        max(0, playerCount / 4)
+    }
+
+    /// Byes per round with unlimited courts: `playerCount % 4`.
+    public static func byesPerRound(playerCount: Int) -> Int {
+        playerCount < 0 ? 0 : playerCount % 4
+    }
+
+    /// Standard entry point: `defaultRounds` (10) rounds on unlimited courts.
+    /// - Throws: `RRSchedulerError.tooFewPlayers` if `playerCount < 4`,
+    ///   `RRSchedulerError.tooManyPlayers` if `playerCount > 40`.
+    public static func generate(playerCount: Int,
+                                rounds: Int = RoundRobinScheduler.defaultRounds,
+                                options: RRSchedulerOptions = RRSchedulerOptions()) throws -> RRSchedule {
+        try validatePlayerCount(playerCount)
+        return try generate(playerCount: playerCount,
+                            courts: max(1, playerCount / 4),
+                            rounds: rounds,
+                            options: options)
+    }
+
+    /// Generates a schedule with an explicit court count.
+    /// Only `min(courts, playerCount / 4)` courts are used, so any `courts >= floor(N / 4)`
+    /// gives unlimited-court behavior. A smaller value caps the courts (limited-court mode,
+    /// not used by v1) and increases the byes per round.
     /// - Parameters:
-    ///   - playerCount: number of players (>= 4).
-    ///   - courts: number of available courts (>= 1). Only min(courts, playerCount / 4) are used.
+    ///   - playerCount: number of players (4...40).
+    ///   - courts: number of available courts (>= 1).
     ///   - rounds: number of rounds (>= 1).
     ///   - options: weights, effort and optional seed.
     public static func generate(playerCount: Int,
                                 courts: Int,
                                 rounds: Int,
                                 options: RRSchedulerOptions = RRSchedulerOptions()) throws -> RRSchedule {
-        guard playerCount >= 4 else { throw RRSchedulerError.tooFewPlayers(playerCount) }
+        try validatePlayerCount(playerCount)
         guard courts >= 1 else { throw RRSchedulerError.invalidCourtCount(courts) }
         guard rounds >= 1 else { throw RRSchedulerError.invalidRoundCount(rounds) }
         let seed = options.seed ?? UInt64.random(in: UInt64.min...UInt64.max)
@@ -202,9 +279,89 @@ public enum RoundRobinScheduler {
         return engine.run(seed: seed)
     }
 
+    /// Convenience for the app's player model. Player `players[i]` is index `i` in the result.
+    /// Unlimited courts. Names are not interpreted, so duplicate display names are harmless
+    /// here (the app rejects them earlier, per `App_spec.md` 5.2).
+    public static func generate(players: [RRPlayer],
+                                rounds: Int = RoundRobinScheduler.defaultRounds,
+                                options: RRSchedulerOptions = RRSchedulerOptions()) throws -> RRSchedule {
+        var seen = Set<UUID>()
+        for p in players where !seen.insert(p.id).inserted {
+            throw RRSchedulerError.duplicatePlayerID(p.id)
+        }
+        return try generate(playerCount: players.count, rounds: rounds, options: options)
+    }
+
+    /// Convenience for a plain list of names (index = position in `playerNames`).
+    /// Unlimited courts. Blank or whitespace-only names are rejected; the app normally
+    /// filters them before calling.
+    public static func generate(playerNames: [String],
+                                rounds: Int = RoundRobinScheduler.defaultRounds,
+                                options: RRSchedulerOptions = RRSchedulerOptions()) throws -> RRSchedule {
+        for (i, name) in playerNames.enumerated()
+        where name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw RRSchedulerError.blankPlayerName(i)
+        }
+        return try generate(playerCount: playerNames.count, rounds: rounds, options: options)
+    }
+
     /// Number of courts that will actually be used.
     public static func courtsUsed(playerCount: Int, courts: Int) -> Int {
         max(0, min(courts, playerCount / 4))
+    }
+
+    static func validatePlayerCount(_ playerCount: Int) throws {
+        guard playerCount >= minPlayers else { throw RRSchedulerError.tooFewPlayers(playerCount) }
+        guard playerCount <= maxPlayers else { throw RRSchedulerError.tooManyPlayers(playerCount) }
+    }
+}
+
+// MARK: - Resolved (player-based) view
+
+/// A match with the app's players substituted for indices.
+public struct RRResolvedMatch: Hashable, Codable, Sendable {
+    public var court: Int
+    public var team1: [RRPlayer]
+    public var team2: [RRPlayer]
+}
+
+public struct RRResolvedRound: Hashable, Codable, Sendable {
+    public var number: Int
+    public var matches: [RRResolvedMatch]
+    public var byes: [RRPlayer]
+}
+
+/// A schedule expressed in `RRPlayer`s, for views that do not want to map indices.
+public struct RRResolvedSchedule: Hashable, Codable, Sendable {
+    public var players: [RRPlayer]
+    public var courtsUsed: Int
+    public var rounds: [RRResolvedRound]
+    public var stats: RRScheduleStats
+    public var seed: UInt64
+}
+
+extension RRSchedule {
+    /// Maps every index back to `players[index]`, where `players` is the array passed to
+    /// `generate(players:)` (same order).
+    public func resolved(with players: [RRPlayer]) throws -> RRResolvedSchedule {
+        func player(_ i: Int) throws -> RRPlayer {
+            guard i >= 0 && i < players.count else { throw RRSchedulerError.playerIndexOutOfRange(i) }
+            return players[i]
+        }
+        guard players.count == playerCount else {
+            throw RRSchedulerError.playerIndexOutOfRange(players.count)
+        }
+        let resolvedRounds = try rounds.map { rd in
+            RRResolvedRound(number: rd.number,
+                            matches: try rd.matches.map { m in
+                                RRResolvedMatch(court: m.court,
+                                                team1: try m.team1.map(player),
+                                                team2: try m.team2.map(player))
+                            },
+                            byes: try rd.byes.map(player))
+        }
+        return RRResolvedSchedule(players: players, courtsUsed: courtsUsed,
+                                  rounds: resolvedRounds, stats: stats, seed: seed)
     }
 }
 
@@ -267,9 +424,14 @@ private struct Engine {
     var Q: [Int] = []   // same-court counts
 
     // Cached pair lists per round (flattened indices).
-    var cachePartner: [[Int]] = []
-    var cacheOpponent: [[Int]] = []
-    var cacheCourt: [[Int]] = []
+    // Flat per-round pair caches (round r occupies [r*stride, (r+1)*stride)).
+    // Flat storage avoids the reference-counting traffic of nested arrays.
+    var cachePartner: [Int] = []   // stride 2k
+    var cacheOpponent: [Int] = []  // stride 4k
+    var cacheCourt: [Int] = []     // stride 6k
+    var scratchP: [Int] = []
+    var scratchO: [Int] = []
+    var scratchQ: [Int] = []
 
     init(n: Int, courts: Int, rounds: Int, seed: UInt64, options: RRSchedulerOptions) {
         self.n = n
@@ -412,30 +574,34 @@ private struct Engine {
 
     // MARK: Pair lists & counts
 
-    func pairLists(_ rd: [Int]) -> (p: [Int], o: [Int], c: [Int]) {
-        var pp: [Int] = [], op: [Int] = [], cp: [Int] = []
-        pp.reserveCapacity(2 * k); op.reserveCapacity(4 * k); cp.reserveCapacity(6 * k)
+    /// Writes the partner / opponent / same-court pair indices of one round into the scratch buffers.
+    mutating func fillScratch(_ rd: [Int]) {
+        var ip = 0, io = 0, iq = 0
         for c in 0..<k {
             let a = rd[4 * c], b = rd[4 * c + 1], x = rd[4 * c + 2], y = rd[4 * c + 3]
-            pp.append(idx(a, b)); pp.append(idx(x, y))
-            op.append(idx(a, x)); op.append(idx(a, y)); op.append(idx(b, x)); op.append(idx(b, y))
-            let q = [a, b, x, y]
-            for i in 0..<4 { for j in (i + 1)..<4 { cp.append(idx(q[i], q[j])) } }
+            scratchP[ip] = idx(a, b); scratchP[ip + 1] = idx(x, y); ip += 2
+            scratchO[io] = idx(a, x); scratchO[io + 1] = idx(a, y)
+            scratchO[io + 2] = idx(b, x); scratchO[io + 3] = idx(b, y); io += 4
+            scratchQ[iq] = idx(a, b); scratchQ[iq + 1] = idx(a, x); scratchQ[iq + 2] = idx(a, y)
+            scratchQ[iq + 3] = idx(b, x); scratchQ[iq + 4] = idx(b, y); scratchQ[iq + 5] = idx(x, y); iq += 6
         }
-        return (pp, op, cp)
     }
 
     mutating func resetCounts(_ rounds: [[Int]]) {
         P = [Int](repeating: 0, count: n * n)
         O = [Int](repeating: 0, count: n * n)
         Q = [Int](repeating: 0, count: n * n)
-        cachePartner = []; cacheOpponent = []; cacheCourt = []
-        for rd in rounds {
-            let l = pairLists(rd)
-            cachePartner.append(l.p); cacheOpponent.append(l.o); cacheCourt.append(l.c)
-            for i in l.p { P[i] += 1 }
-            for i in l.o { O[i] += 1 }
-            for i in l.c { Q[i] += 1 }
+        cachePartner = [Int](repeating: 0, count: R * 2 * k)
+        cacheOpponent = [Int](repeating: 0, count: R * 4 * k)
+        cacheCourt = [Int](repeating: 0, count: R * 6 * k)
+        scratchP = [Int](repeating: 0, count: 2 * k)
+        scratchO = [Int](repeating: 0, count: 4 * k)
+        scratchQ = [Int](repeating: 0, count: 6 * k)
+        for r in rounds.indices {
+            fillScratch(rounds[r])
+            for i in 0..<(2 * k) { let v = scratchP[i]; cachePartner[r * 2 * k + i] = v; P[v] += 1 }
+            for i in 0..<(4 * k) { let v = scratchO[i]; cacheOpponent[r * 4 * k + i] = v; O[v] += 1 }
+            for i in 0..<(6 * k) { let v = scratchQ[i]; cacheCourt[r * 6 * k + i] = v; Q[v] += 1 }
         }
     }
 
@@ -445,65 +611,114 @@ private struct Engine {
         var d = 0.0
         let wp = opt.partnerWeight, wo = opt.opponentWeight, wc = opt.courtVarietyWeight
         for (r, new) in changes {
-            for i in cachePartner[r] { d -= wp * Double(P[i] - 1); P[i] -= 1 }
-            for i in cacheOpponent[r] { d -= wo * Double(O[i] - 1); O[i] -= 1 }
-            if wc != 0 { for i in cacheCourt[r] { d -= wc * Double(Q[i] - 1); Q[i] -= 1 } }
-            let l = pairLists(new)
-            for i in l.p { d += wp * Double(P[i]); P[i] += 1 }
-            for i in l.o { d += wo * Double(O[i]); O[i] += 1 }
-            if wc != 0 { for i in l.c { d += wc * Double(Q[i]); Q[i] += 1 } }
-            cachePartner[r] = l.p; cacheOpponent[r] = l.o; cacheCourt[r] = l.c
+            let bp = r * 2 * k, bo = r * 4 * k, bq = r * 6 * k
+            for i in 0..<(2 * k) { let v = cachePartner[bp + i]; d -= wp * Double(P[v] - 1); P[v] -= 1 }
+            for i in 0..<(4 * k) { let v = cacheOpponent[bo + i]; d -= wo * Double(O[v] - 1); O[v] -= 1 }
+            if wc != 0 { for i in 0..<(6 * k) { let v = cacheCourt[bq + i]; d -= wc * Double(Q[v] - 1); Q[v] -= 1 } }
+            fillScratch(new)
+            for i in 0..<(2 * k) { let v = scratchP[i]; d += wp * Double(P[v]); P[v] += 1; cachePartner[bp + i] = v }
+            for i in 0..<(4 * k) { let v = scratchO[i]; d += wo * Double(O[v]); O[v] += 1; cacheOpponent[bo + i] = v }
+            if wc != 0 {
+                for i in 0..<(6 * k) { let v = scratchQ[i]; d += wc * Double(Q[v]); Q[v] += 1; cacheCourt[bq + i] = v }
+            } else {
+                for i in 0..<(6 * k) { cacheCourt[bq + i] = scratchQ[i] }
+            }
         }
         return d
     }
 
     // MARK: Soft costs
 
-    @inline(__always) func overlap(_ a: [Int], _ b: [Int]) -> Int {
+    /// Scratch marks for `overlap` (pair indices are < n*n, player indices < n).
+    var mark: [Int] = []
+    var markGen = 0
+
+    /// Number of common elements. `a` and `b` each contain distinct values
+    /// (pair lists and bye lists never repeat an element), so this equals set overlap.
+    mutating func overlap(_ a: [Int], _ b: [Int]) -> Int {
+        if mark.isEmpty { mark = [Int](repeating: 0, count: max(1, n * n)) }
+        markGen += 1
+        let g = markGen
+        for x in a { mark[x] = g }
         var c = 0
-        for x in a {
-            for y in b where y == x { c += 1; break }
-        }
+        for y in b where mark[y] == g { c += 1 }
         return c
     }
 
-    func adjacency(_ r: Int) -> Double {
-        var s = opt.backToBackPartnerWeight * Double(overlap(cachePartner[r], cachePartner[r + 1]))
+    /// Overlap of two slices of one flat cache: elements [a0, a0+len) and [b0, b0+len).
+    mutating func overlapFlat(_ cache: [Int], _ a0: Int, _ b0: Int, _ len: Int) -> Int {
+        if mark.isEmpty { mark = [Int](repeating: 0, count: max(1, n * n)) }
+        markGen += 1
+        let g = markGen
+        for i in 0..<len { mark[cache[a0 + i]] = g }
+        var c = 0
+        for i in 0..<len where mark[cache[b0 + i]] == g { c += 1 }
+        return c
+    }
+
+    mutating func adjacency(_ r: Int) -> Double {
+        var s = opt.backToBackPartnerWeight * Double(overlapFlat(cachePartner, r * 2 * k, (r + 1) * 2 * k, 2 * k))
         if opt.backToBackOpponentWeight != 0 {
-            s += opt.backToBackOpponentWeight * Double(overlap(cacheOpponent[r], cacheOpponent[r + 1]))
+            s += opt.backToBackOpponentWeight * Double(overlapFlat(cacheOpponent, r * 4 * k, (r + 1) * 4 * k, 4 * k))
         }
         return s
     }
 
-    func adjacencyAround(_ rs: [Int]) -> Double {
-        var set = Set<Int>()
+    /// Sum of adjacency costs on boundaries touching any round in `rs` (1 or 2 rounds).
+    /// Each boundary b is the pair of rounds (b, b+1). Uses no heap allocation.
+    mutating func adjacencyAround(_ rs: [Int]) -> Double {
+        var b0 = -1, b1 = -1, b2 = -1
+        var s = 0.0
         for r in rs {
-            if r > 0 { set.insert(r - 1) }
-            if r + 1 < R { set.insert(r) }
+            if r > 0 {
+                let b = r - 1
+                if b != b0 && b != b1 && b != b2 {
+                    if b0 < 0 { b0 = b } else if b1 < 0 { b1 = b } else { b2 = b }
+                    s += adjacency(b)
+                }
+            }
+            if r + 1 < R {
+                let b = r
+                if b != b0 && b != b1 && b != b2 {
+                    if b0 < 0 { b0 = b } else if b1 < 0 { b1 = b } else { b2 = b }
+                    s += adjacency(b)
+                }
+            }
         }
-        return set.reduce(0.0) { $0 + adjacency($1) }
+        return s
     }
 
-    func consecutiveByeCost(_ byes: [[Int]]) -> Double {
+    mutating func consecutiveByeCost(_ byes: [[Int]]) -> Double {
         if avoidConsecutiveByes || B == 0 { return 0 }
         var s = 0
         for r in 1..<R { s += overlap(byes[r], byes[r - 1]) }
         return opt.consecutiveByeWeight * Double(s)
     }
 
-    func consecutiveByeAround(_ byes: [[Int]], _ rs: [Int]) -> Double {
+    mutating func consecutiveByeAround(_ byes: [[Int]], _ rs: [Int]) -> Double {
         if avoidConsecutiveByes || B == 0 { return 0 }
-        var set = Set<Int>()
-        for r in rs {
-            if r > 0 { set.insert(r) }
-            if r + 1 < R { set.insert(r + 1) }
-        }
+        var b0 = -1, b1 = -1, b2 = -1
         var s = 0
-        for i in set { s += overlap(byes[i], byes[i - 1]) }
+        for r in rs {
+            if r > 0 {
+                let i = r
+                if i != b0 && i != b1 && i != b2 {
+                    if b0 < 0 { b0 = i } else if b1 < 0 { b1 = i } else { b2 = i }
+                    s += overlap(byes[i], byes[i - 1])
+                }
+            }
+            if r + 1 < R {
+                let i = r + 1
+                if i != b0 && i != b1 && i != b2 {
+                    if b0 < 0 { b0 = i } else if b1 < 0 { b1 = i } else { b2 = i }
+                    s += overlap(byes[i], byes[i - 1])
+                }
+            }
+        }
         return opt.consecutiveByeWeight * Double(s)
     }
 
-    func fullCost(_ rounds: [[Int]], _ byes: [[Int]]) -> Double {
+    mutating func fullCost(_ rounds: [[Int]], _ byes: [[Int]]) -> Double {
         var s = 0.0
         for i in 0..<n {
             for j in (i + 1)..<n {
@@ -518,9 +733,14 @@ private struct Engine {
         return s
     }
 
-    func createsConsecutiveBye(_ byes: [[Int]], _ changed: [Int: [Int]]) -> Bool {
-        func get(_ r: Int) -> [Int] { changed[r] ?? byes[r] }
-        for r in changed.keys {
+    /// True if the proposed bye lists (which replace `byes[r]` for each changed round)
+    /// would put any player on bye in two consecutive rounds.
+    mutating func createsConsecutiveBye(_ byes: [[Int]], _ changedRounds: [Int], _ changedLists: [[Int]]) -> Bool {
+        func get(_ r: Int) -> [Int] {
+            for i in changedRounds.indices where changedRounds[i] == r { return changedLists[i] }
+            return byes[r]
+        }
+        for r in changedRounds {
             if r > 0 && overlap(get(r), get(r - 1)) > 0 { return true }
             if r + 1 < R && overlap(get(r), get(r + 1)) > 0 { return true }
         }
@@ -562,7 +782,8 @@ private struct Engine {
             if mtype == 2 && B == 0 { mtype = 0 }
 
             var changes: [(Int, [Int])] = []
-            var newByes: [Int: [Int]] = [:]
+            var byeRoundsChanged: [Int] = []
+            var byeListsChanged: [[Int]] = []
 
             switch mtype {
             case 0:
@@ -608,11 +829,12 @@ private struct Engine {
                 if cx >= cy { continue }   // would make bye spread > 1
                 var nb = byes[r]
                 nb[bi] = x
-                if avoidConsecutiveByes && createsConsecutiveBye(byes, [r: nb]) { continue }
+                if avoidConsecutiveByes && createsConsecutiveBye(byes, [r], [nb]) { continue }
                 var new = rounds[r]
                 new[s1] = y
                 changes = [(r, new)]
-                newByes = [r: nb]
+                byeRoundsChanged = [r]
+                byeListsChanged = [nb]
             default:
                 let (r1, r2) = rng.twoDistinct(R)
                 let c1 = byes[r1].filter { !byes[r2].contains($0) }
@@ -623,30 +845,30 @@ private struct Engine {
                 let y = c2[rng.int(c2.count)]   // plays r1, sits r2
                 let nb1 = byes[r1].map { $0 == x ? y : $0 }
                 let nb2 = byes[r2].map { $0 == y ? x : $0 }
-                let nb = [r1: nb1, r2: nb2]
-                if avoidConsecutiveByes && createsConsecutiveBye(byes, nb) { continue }
+                if avoidConsecutiveByes && createsConsecutiveBye(byes, [r1, r2], [nb1, nb2]) { continue }
                 var n1 = rounds[r1]
                 var n2 = rounds[r2]
                 guard let sy = n1.firstIndex(of: y), let sx = n2.firstIndex(of: x) else { continue }
                 n1[sy] = x
                 n2[sx] = y
                 changes = [(r1, n1), (r2, n2)]
-                newByes = nb
+                byeRoundsChanged = [r1, r2]
+                byeListsChanged = [nb1, nb2]
             }
 
             let rs = changes.map { $0.0 }
             var before = adjacencyAround(rs)
             let oldRounds = rs.map { ($0, rounds[$0]) }
-            var oldByes: [Int: [Int]] = [:]
-            if !newByes.isEmpty {
+            var oldByes: [[Int]] = []
+            if !byeRoundsChanged.isEmpty {
                 before += consecutiveByeAround(byes, rs)
-                for r in rs { oldByes[r] = byes[r] }
+                for r in byeRoundsChanged { oldByes.append(byes[r]) }
             }
             var d = apply(changes)
             for (r, slots) in changes { rounds[r] = slots }
-            for (r, nb) in newByes { byes[r] = nb }
+            for i in byeRoundsChanged.indices { byes[byeRoundsChanged[i]] = byeListsChanged[i] }
             var after = adjacencyAround(rs)
-            if !newByes.isEmpty { after += consecutiveByeAround(byes, rs) }
+            if !byeRoundsChanged.isEmpty { after += consecutiveByeAround(byes, rs) }
             d += after - before
 
             if d <= 0 || rng.double() < exp(-d / temperature) {
@@ -659,7 +881,7 @@ private struct Engine {
             } else {
                 _ = apply(oldRounds)
                 for (r, slots) in oldRounds { rounds[r] = slots }
-                for (r, ob) in oldByes { byes[r] = ob }
+                for i in byeRoundsChanged.indices { byes[byeRoundsChanged[i]] = oldByes[i] }
             }
         }
         return (bestRounds, bestByes, best)
@@ -667,7 +889,7 @@ private struct Engine {
 
     // MARK: Stats
 
-    func computeStats(_ rounds: [[Int]], _ byes: [[Int]], cost: Double) -> RRScheduleStats {
+    mutating func computeStats(_ rounds: [[Int]], _ byes: [[Int]], cost: Double) -> RRScheduleStats {
         var partnerRepeats = 0, maxPartner = 0
         var minOpp = Int.max, maxOpp = 0
         for i in 0..<n {
@@ -685,8 +907,8 @@ private struct Engine {
         for r in 0..<R {
             for p in byes[r] { byeCount[p] += 1 }
             if r > 0 {
-                consecutive += Set(byes[r]).intersection(Set(byes[r - 1])).count
-                backToBack += Set(cachePartner[r]).intersection(Set(cachePartner[r - 1])).count
+                consecutive += overlap(byes[r], byes[r - 1])
+                backToBack += overlapFlat(cachePartner, r * 2 * k, (r - 1) * 2 * k, 2 * k)
             }
         }
         return RRScheduleStats(partnerRepeats: partnerRepeats,

@@ -75,13 +75,13 @@ struct SetupView: View {
             Button {
                 Task { await store.generateSchedule() }
             } label: {
-                Text("Generate 8-Round Schedule")
+                Text("Generate 10-Round Schedule")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 52)
             }
             .buttonStyle(.borderedProminent)
             .disabled(!store.canGenerate || store.isGenerating)
-            .accessibilityHint(store.canGenerate ? "Creates an 8-round doubles schedule" : "Add more players first")
+            .accessibilityHint(store.canGenerate ? "Creates a 10-round doubles schedule" : "Add more players first")
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)

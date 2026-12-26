@@ -3,14 +3,14 @@ import XCTest
 
 final class SchedulerInvariantTests: XCTestCase {
     private let service = ScheduleService()
-    private let sizes = [4, 5, 6, 7, 8, 10, 12, 13, 15, 16, 20, 24]
+    private let sizes = [4, 5, 6, 7, 8, 9, 10, 12, 13, 15, 16, 20, 24, 30, 35, 39, 40]
 
     func testInvariantsAcrossPlayerCounts() throws {
         for n in sizes {
             let players = makePlayers(n)
             let schedule = try service.generate(players: players, seed: 42)
 
-            XCTAssertEqual(schedule.rounds.count, 8, "N=\(n) should produce 8 rounds")
+            XCTAssertEqual(schedule.rounds.count, 10, "N=\(n) should produce 10 rounds")
             XCTAssertEqual(schedule.players.map(\.id), players.map(\.id))
             XCTAssertEqual(schedule.seed, 42)
 
@@ -51,19 +51,19 @@ final class SchedulerInvariantTests: XCTestCase {
         XCTAssertEqual(b.seed, 99)
         XCTAssertEqual(a.rounds, b.rounds)
         XCTAssertEqual(a.stats, b.stats)
+        XCTAssertEqual(a.rounds.count, 10)
     }
 
     func testDistinctSeedsProduceSchedules() throws {
         let players = makePlayers(12)
         let a = try service.generate(players: players, seed: 1)
         let b = try service.generate(players: players, seed: 2)
-        XCTAssertEqual(a.rounds.count, 8)
-        XCTAssertEqual(b.rounds.count, 8)
+        XCTAssertEqual(a.rounds.count, 10)
+        XCTAssertEqual(b.rounds.count, 10)
         XCTAssertEqual(a.seed, 1)
         XCTAssertEqual(b.seed, 2)
-        // Regenerating without a seed must succeed and stamp a seed.
         let regenerated = try service.generate(players: players, seed: nil)
-        XCTAssertEqual(regenerated.rounds.count, 8)
+        XCTAssertEqual(regenerated.rounds.count, 10)
     }
 
     func testInsufficientPlayersThrows() {
@@ -78,21 +78,50 @@ final class SchedulerInvariantTests: XCTestCase {
         }
     }
 
+    func testTooManyPlayersThrows() {
+        let players = makePlayers(41)
+        XCTAssertThrowsError(try service.generate(players: players, seed: 1)) { error in
+            XCTAssertEqual(
+                error as? ScheduleServiceError,
+                .tooManyPlayers(maximum: 40, actual: 41)
+            )
+        }
+    }
+
+    func testFortyPlayersSucceeds() throws {
+        let players = makePlayers(40)
+        let schedule = try service.generate(players: players, seed: 5)
+        XCTAssertEqual(schedule.rounds.count, 10)
+        XCTAssertEqual(schedule.courtCount, 10)
+        XCTAssertEqual(schedule.byesPerRound, 0)
+        XCTAssertEqual(schedule.stats.consecutiveByes, 0)
+        XCTAssertLessThanOrEqual(schedule.stats.byeSpread, 1)
+    }
+
     func testFourPlayersCycleAllPartnerPairings() throws {
         let players = makePlayers(4)
         let schedule = try service.generate(players: players, seed: 7)
 
-        var pairings = Set<Set<Set<UUID>>>()
+        var counts: [Set<Set<UUID>>: Int] = [:]
         for round in schedule.rounds {
             XCTAssertEqual(round.matches.count, 1)
             XCTAssertTrue(round.byes.isEmpty)
             let match = round.matches[0]
             let pairA: Set<UUID> = [match.teamA.player1.id, match.teamA.player2.id]
             let pairB: Set<UUID> = [match.teamB.player1.id, match.teamB.player2.id]
-            pairings.insert([pairA, pairB])
+            counts[[pairA, pairB], default: 0] += 1
         }
 
-        XCTAssertEqual(pairings.count, 3, "N=4 should cycle all 3 distinct partner pairings")
+        XCTAssertEqual(counts.count, 3, "N=4 should cycle all 3 distinct partner pairings")
+        XCTAssertEqual(counts.values.sorted(), [3, 3, 4], "10 rounds should use the 3 pairings 4/3/3 times")
+    }
+
+    func testSchedulerConstants() {
+        XCTAssertEqual(RoundRobinScheduler.defaultRounds, 10)
+        XCTAssertEqual(RoundRobinScheduler.minPlayers, 4)
+        XCTAssertEqual(RoundRobinScheduler.maxPlayers, 40)
+        XCTAssertEqual(RoundRobinScheduler.version, "2.0.0")
+        XCTAssertEqual(ScheduleService.roundCount, 10)
     }
 
     private func makePlayers(_ n: Int) -> [Player] {

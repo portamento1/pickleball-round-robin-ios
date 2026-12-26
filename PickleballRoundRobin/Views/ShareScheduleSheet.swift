@@ -11,7 +11,7 @@ private enum ShareScope: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .currentRound: return "Current Round"
-        case .allRounds: return "All 8 Rounds"
+        case .allRounds: return "All 10 Rounds"
         }
     }
 }

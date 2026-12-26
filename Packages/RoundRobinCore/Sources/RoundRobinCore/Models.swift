@@ -62,7 +62,7 @@ public struct Round: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-/// A generated 8-round schedule bound to a concrete player list.
+/// A generated 10-round schedule bound to a concrete player list.
 public struct Schedule: Identifiable, Hashable, Codable, Sendable {
     public var id: UUID
     public var players: [Player]
@@ -159,11 +159,14 @@ public struct SessionState: Hashable, Codable, Sendable {
 /// Errors produced by `ScheduleService`.
 public enum ScheduleServiceError: Error, Equatable, LocalizedError, Sendable {
     case insufficientPlayers(minimum: Int, actual: Int)
+    case tooManyPlayers(maximum: Int, actual: Int)
 
     public var errorDescription: String? {
         switch self {
         case .insufficientPlayers(let minimum, let actual):
             return "At least \(minimum) players are required to generate a schedule (got \(actual))."
+        case .tooManyPlayers(let maximum, let actual):
+            return "A schedule can have at most \(maximum) players (got \(actual))."
         }
     }
 }

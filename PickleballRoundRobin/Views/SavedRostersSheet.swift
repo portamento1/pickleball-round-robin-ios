@@ -4,6 +4,7 @@ import RoundRobinCore
 struct SavedRostersSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    var currentPlayerNames: [String]? = nil
     var onUsePlayers: (([String], Bool) -> Void)? = nil
 
     @State private var rosterPendingDelete: SavedRoster?
@@ -69,7 +70,11 @@ struct SavedRostersSheet: View {
                 }
             }
             .navigationDestination(item: $selectedRoster) { roster in
-                RosterEditorView(rosterID: roster.id, onUsePlayers: onUsePlayers) {
+                RosterEditorView(
+                    rosterID: roster.id,
+                    currentPlayerNames: currentPlayerNames ?? store.playerNames,
+                    onUsePlayers: onUsePlayers
+                ) {
                     dismiss()
                 }
             }

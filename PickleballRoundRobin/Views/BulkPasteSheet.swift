@@ -13,6 +13,14 @@ struct BulkPasteSheet: View {
         PlayerNameParser.parseBulk(text, existing: existingNames)
     }
 
+    private var capacityMessage: String? {
+        RosterCapacity.bulkAddMessage(currentCount: existingNames.count, parsedCount: parsed.validNames.count)
+    }
+
+    private var canAdd: Bool {
+        !parsed.validNames.isEmpty && capacityMessage == nil
+    }
+
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
@@ -56,6 +64,13 @@ struct BulkPasteSheet: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if let capacityMessage {
+                    Text(capacityMessage)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .accessibilityLabel(capacityMessage)
+                }
+
                 Spacer()
 
                 Button {
@@ -67,7 +82,7 @@ struct BulkPasteSheet: View {
                         .frame(maxWidth: .infinity, minHeight: 52)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(parsed.validNames.isEmpty)
+                .disabled(!canAdd)
             }
             .padding(16)
             .navigationTitle("Paste List")

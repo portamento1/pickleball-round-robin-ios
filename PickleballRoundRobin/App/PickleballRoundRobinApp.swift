@@ -39,5 +39,13 @@ struct RootView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.toast)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: store.showGeneratingOverlay)
+        .alert("A schedule can have at most 40 players.", isPresented: Binding(
+            get: { store.showTooManyPlayersAlert },
+            set: { store.showTooManyPlayersAlert = $0 }
+        )) {
+            Button("OK", role: .cancel) {
+                store.showTooManyPlayersAlert = false
+            }
+        }
     }
 }

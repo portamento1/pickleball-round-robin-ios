@@ -21,7 +21,7 @@ final class ShareFormatterTests: XCTestCase {
             ],
             byes: [players[8], players[9]]
         )
-        var rounds: [Round] = (1...8).map { n in
+        var rounds: [Round] = (1...10).map { n in
             Round(number: n, matches: sample.matches, byes: sample.byes)
         }
         rounds[2] = sample
@@ -31,7 +31,7 @@ final class ShareFormatterTests: XCTestCase {
         XCTAssertEqual(
             text,
             """
-            Pickleball Round Robin - Round 3 of 8
+            Pickleball Round Robin - Round 3 of 10
             Court 1: Ann & Ben vs Cal & Dee
             Court 2: Eve & Fay vs Gus & Hal
             Bye: Ian, Jo
@@ -43,7 +43,7 @@ final class ShareFormatterTests: XCTestCase {
         let schedule = makeEightPlayerSchedule()
         let text = ShareFormatter.currentRound(schedule: schedule, roundNumber: 1)
         XCTAssertFalse(text.contains("Bye:"))
-        XCTAssertTrue(text.hasPrefix("Pickleball Round Robin - Round 1 of 8"))
+        XCTAssertTrue(text.hasPrefix("Pickleball Round Robin - Round 1 of 10"))
         XCTAssertTrue(text.contains("Court 1:"))
         XCTAssertTrue(text.contains(" vs "))
         XCTAssertTrue(text.contains(" & "))
@@ -53,7 +53,7 @@ final class ShareFormatterTests: XCTestCase {
         let names = ["Ann", "Ben", "Cal", "Dee", "Eve", "Fay", "Gus", "Hal", "Ian", "Jo"]
         let players = names.map { Player(name: $0) }
         var rounds: [Round] = []
-        for n in 1...8 {
+        for n in 1...10 {
             rounds.append(
                 Round(
                     number: n,
@@ -81,40 +81,41 @@ final class ShareFormatterTests: XCTestCase {
         )
 
         let text = ShareFormatter.allRounds(schedule: schedule)
-        XCTAssertTrue(text.hasPrefix("Pickleball Round Robin - 10 players, 2 courts, 8 rounds\n"))
+        XCTAssertTrue(text.hasPrefix("Pickleball Round Robin - 10 players, 2 courts, 10 rounds\n"))
         XCTAssertTrue(text.contains("\nRound 1\nCourt 1: Ann & Ben vs Cal & Dee\nCourt 2: Eve & Fay vs Gus & Hal\nBye: Ian, Jo\n"))
         XCTAssertTrue(text.contains("\nRound 2\n"))
-        XCTAssertTrue(text.contains("\nRound 8\n"))
-        XCTAssertEqual(text.components(separatedBy: "Bye: Ian, Jo").count - 1, 8)
+        XCTAssertTrue(text.contains("\nRound 10\n"))
+        XCTAssertEqual(text.components(separatedBy: "Bye: Ian, Jo").count - 1, 10)
     }
 
     func testAllRoundsWithoutByes() {
         let schedule = makeEightPlayerSchedule()
         let text = ShareFormatter.allRounds(schedule: schedule)
-        XCTAssertTrue(text.hasPrefix("Pickleball Round Robin - 8 players, 2 courts, 8 rounds"))
+        XCTAssertTrue(text.hasPrefix("Pickleball Round Robin - 8 players, 2 courts, 10 rounds"))
         XCTAssertFalse(text.contains("Bye:"))
         XCTAssertTrue(text.contains("Round 1"))
-        XCTAssertTrue(text.contains("Round 8"))
+        XCTAssertTrue(text.contains("Round 10"))
     }
 
     func testGeneratedScheduleShareFormat() throws {
         let players = ["Ann", "Ben", "Cal", "Dee", "Eve"].map { Player(name: $0) }
         let schedule = try ScheduleService().generate(players: players, seed: 3)
         let current = ShareFormatter.currentRound(schedule: schedule, roundNumber: 1)
-        XCTAssertTrue(current.hasPrefix("Pickleball Round Robin - Round 1 of 8\n"))
+        XCTAssertTrue(current.hasPrefix("Pickleball Round Robin - Round 1 of 10\n"))
         XCTAssertTrue(current.contains("Court 1:"))
         XCTAssertTrue(current.contains("Bye:"))
 
         let all = ShareFormatter.allRounds(schedule: schedule)
-        XCTAssertTrue(all.hasPrefix("Pickleball Round Robin - 5 players, 1 court, 8 rounds\n"))
+        XCTAssertTrue(all.hasPrefix("Pickleball Round Robin - 5 players, 1 court, 10 rounds\n"))
         XCTAssertTrue(all.contains("\nRound 1\n"))
+        XCTAssertTrue(all.contains("\nRound 10\n"))
         XCTAssertTrue(all.contains("Bye:"))
     }
 
     private func makeEightPlayerSchedule() -> Schedule {
         let names = ["Ann", "Ben", "Cal", "Dee", "Eve", "Fay", "Gus", "Hal"]
         let players = names.map { Player(name: $0) }
-        let rounds: [Round] = (1...8).map { n in
+        let rounds: [Round] = (1...10).map { n in
             Round(
                 number: n,
                 matches: [
@@ -133,15 +134,6 @@ final class ShareFormatterTests: XCTestCase {
             )
         }
         return Schedule(players: players, rounds: rounds, seed: 1, stats: dummyStats())
-    }
-
-    private func makeSchedule(names: [String], rounds: [Round]) -> Schedule {
-        Schedule(
-            players: names.map { Player(name: $0) },
-            rounds: rounds,
-            seed: 1,
-            stats: dummyStats()
-        )
     }
 
     private func dummyStats() -> RRScheduleStats {

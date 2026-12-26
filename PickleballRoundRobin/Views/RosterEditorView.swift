@@ -3,6 +3,7 @@ import RoundRobinCore
 
 struct RosterEditorView: View {
     let rosterID: UUID
+    var currentPlayerNames: [String] = []
     var onUsePlayers: (([String], Bool) -> Void)? = nil
     var onFinished: (() -> Void)? = nil
 
@@ -56,9 +57,11 @@ struct RosterEditorView: View {
             Button("Replace current list") {
                 applyChosen(replace: true)
             }
+            .disabled(replaceCapacityMessage != nil)
             Button("Add to current list") {
                 applyChosen(replace: false)
             }
+            .disabled(addCapacityMessage != nil)
             Button("Cancel", role: .cancel) {}
         }
         .safeAreaInset(edge: .bottom) {
@@ -71,7 +74,7 @@ struct RosterEditorView: View {
                         .frame(maxWidth: .infinity, minHeight: 52)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(chosenNames.isEmpty)
+                .disabled(!canUsePlayers)
                 .padding(16)
                 .background(.bar)
             }
@@ -106,6 +109,10 @@ struct RosterEditorView: View {
                         Text(memberFeedback)
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.red)
+                    } else if RosterCapacity.isAtCapacity(draftNames.count) {
+                        Text("Maximum 40 players reached")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.red)
                     }
                 }
             } else {
@@ -113,6 +120,16 @@ struct RosterEditorView: View {
                     Text("Tap a name to mark someone absent for today. The saved roster stays unchanged.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if let replaceCapacityMessage {
+                        Text(replaceCapacityMessage)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.red)
+                    }
+                    if currentPlayerNames.isEmpty == false, let addCapacityMessage {
+                        Text(addCapacityMessage)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.red)
+                    }
                 }
                 Section("Players") {
                     ForEach(roster.playerNames, id: \.self) { name in
@@ -156,7 +173,28 @@ struct RosterEditorView: View {
         Haptics.light()
     }
 
+    private var replaceCapacityMessage: String? {
+        RosterCapacity.replaceLoadMessage(selectedCount: chosenNames.count)
+    }
+
+    private var addCapacityMessage: String? {
+        RosterCapacity.addToCurrentMessage(currentNames: currentPlayerNames, selectedNames: chosenNames)
+    }
+
+    private var canUsePlayers: Bool {
+        guard !chosenNames.isEmpty else { return false }
+        if currentPlayerNames.isEmpty {
+            return replaceCapacityMessage == nil
+        }
+        return replaceCapacityMessage == nil || addCapacityMessage == nil
+    }
+
     private func addMember() {
+        if RosterCapacity.isAtCapacity(draftNames.count) {
+            memberFeedback = "Maximum 40 players reached"
+            Haptics.warning()
+            return
+        }
         let result = PlayerNameParser.validateSingleAdd(newMember, existing: draftNames)
         switch result {
         case .valid(let name):
@@ -181,6 +219,8 @@ struct RosterEditorView: View {
     }
 
     private func applyChosen(replace: Bool) {
+        if replace, replaceCapacityMessage != nil { return }
+        if !replace, addCapacityMessage != nil { return }
         if let onUsePlayers {
             onUsePlayers(chosenNames, replace)
         } else if replace {

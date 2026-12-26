@@ -11,6 +11,7 @@ final class AppStore {
     var showGeneratingOverlay = false
     var toast: ToastMessage?
     var lastError: String?
+    var showTooManyPlayersAlert = false
 
     private let persistence: LocalPersistence
     private var toastClearTask: Task<Void, Never>?
@@ -32,8 +33,9 @@ final class AppStore {
     var players: [Player] { session.players }
     var schedule: Schedule? { session.schedule }
     var playerNames: [String] { session.players.map(\.name) }
-    var canGenerate: Bool { session.players.count >= ScheduleService.minimumPlayers }
+    var canGenerate: Bool { RosterCapacity.canGenerate(playerCount: session.players.count) }
     var playersNeeded: Int { max(0, ScheduleService.minimumPlayers - session.players.count) }
+    var isAtPlayerCap: Bool { RosterCapacity.isAtCapacity(session.players.count) }
 
     // MARK: - Players
 
@@ -41,6 +43,7 @@ final class AppStore {
     func addPlayer(rawName: String) -> PlayerNameValidation {
         let result = PlayerNameParser.validateSingleAdd(rawName, existing: playerNames)
         if case .valid(let name) = result {
+            guard !isAtPlayerCap else { return result }
             session.players.append(Player(name: name))
             persistSession()
         }
@@ -85,8 +88,12 @@ final class AppStore {
     }
 
     func addParsedNames(_ names: [String]) {
+        guard RosterCapacity.bulkAddStatus(currentCount: session.players.count, parsedCount: names.count) == .allowed else {
+            return
+        }
         for name in names {
             if case .valid(let clean) = PlayerNameParser.validateSingleAdd(name, existing: playerNames) {
+                guard session.players.count < RosterCapacity.maximumPlayers else { break }
                 session.players.append(Player(name: clean))
             }
         }
@@ -94,6 +101,7 @@ final class AppStore {
     }
 
     func replacePlayers(with names: [String]) {
+        guard names.count <= RosterCapacity.maximumPlayers else { return }
         session.players = names.map { Player(name: $0) }
         persistSession()
     }
@@ -107,6 +115,12 @@ final class AppStore {
     // MARK: - Schedule
 
     func generateSchedule(resetMarker: Bool = true) async {
+        if session.players.count > RosterCapacity.maximumPlayers {
+            session.schedule = nil
+            persistSession()
+            showTooManyPlayersAlert = true
+            return
+        }
         guard canGenerate else { return }
         isGenerating = true
         lastError = nil
@@ -133,6 +147,16 @@ final class AppStore {
             }
             persistSession()
             Haptics.success()
+        } catch let error as ScheduleServiceError {
+            overlayTask?.cancel()
+            lastError = error.localizedDescription
+            if case .tooManyPlayers = error {
+                session.schedule = nil
+                persistSession()
+                showTooManyPlayersAlert = true
+            } else {
+                presentToast(ToastMessage(text: error.localizedDescription), duration: 4)
+            }
         } catch {
             overlayTask?.cancel()
             lastError = error.localizedDescription
@@ -178,7 +202,7 @@ final class AppStore {
     }
 
     func selectRound(_ number: Int) {
-        session.selectedRound = min(max(number, 1), 8)
+        session.selectedRound = min(max(number, 1), RosterCapacity.roundCount)
         persistSession()
     }
 
@@ -187,7 +211,7 @@ final class AppStore {
     }
 
     func goToNextRound() {
-        let next = min(session.selectedRound + 1, 8)
+        let next = min(session.selectedRound + 1, RosterCapacity.roundCount)
         session.selectedRound = next
         session.currentRoundMarker = max(session.currentRoundMarker, next)
         persistSession()
@@ -195,14 +219,14 @@ final class AppStore {
     }
 
     func markDone() {
-        session.currentRoundMarker = 8
+        session.currentRoundMarker = RosterCapacity.roundCount
         persistSession()
         Haptics.success()
     }
 
     func jumpToRoundFromPlayerView(_ number: Int) {
         session.viewMode = .byRound
-        session.selectedRound = min(max(number, 1), 8)
+        session.selectedRound = min(max(number, 1), RosterCapacity.roundCount)
         persistSession()
     }
 
@@ -293,7 +317,7 @@ final class AppStore {
     private var pendingUndoAction: (() -> Void)?
 
     private func clampRoundPointers() {
-        session.selectedRound = min(max(session.selectedRound, 1), 8)
-        session.currentRoundMarker = min(max(session.currentRoundMarker, 1), 8)
+        session.selectedRound = min(max(session.selectedRound, 1), RosterCapacity.roundCount)
+        session.currentRoundMarker = min(max(session.currentRoundMarker, 1), RosterCapacity.roundCount)
     }
 }

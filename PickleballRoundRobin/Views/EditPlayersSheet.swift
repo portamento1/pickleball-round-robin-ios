@@ -61,6 +61,9 @@ struct EditPlayersSheet: View {
             }
             .sheet(isPresented: $showPaste) {
                 BulkPasteSheet(existingNames: draft.map(\.name)) { names in
+                    guard RosterCapacity.bulkAddStatus(currentCount: draft.count, parsedCount: names.count) == .allowed else {
+                        return
+                    }
                     for name in names {
                         if case .valid(let clean) = PlayerNameParser.validateSingleAdd(name, existing: draft.map(\.name)) {
                             draft.append(Player(name: clean))
@@ -69,7 +72,7 @@ struct EditPlayersSheet: View {
                 }
             }
             .sheet(isPresented: $showRosters) {
-                SavedRostersSheet { names, replace in
+                SavedRostersSheet(currentPlayerNames: draft.map(\.name)) { names, replace in
                     if replace {
                         draft = names.map { Player(name: $0) }
                     } else {
@@ -81,7 +84,7 @@ struct EditPlayersSheet: View {
                     }
                 }
             }
-            .alert("Regenerate all 8 rounds?", isPresented: $confirmApply) {
+            .alert("A new 10-round schedule will be created for the updated player list.", isPresented: $confirmApply) {
                 Button("Apply", role: .destructive) {
                     Task {
                         await store.applyEditedPlayers(draft)
@@ -96,7 +99,7 @@ struct EditPlayersSheet: View {
     }
 
     private var canApply: Bool {
-        draft.count >= 4 && draft != store.players
+        RosterCapacity.canGenerate(playerCount: draft.count) && draft != store.players
     }
 
     private var changeSummary: String {
@@ -115,7 +118,7 @@ struct EditPlayersSheet: View {
         if !added.isEmpty { parts.append("Added: \(added.joined(separator: ", "))") }
         if !removed.isEmpty { parts.append("Removed: \(removed.joined(separator: ", "))") }
         if !renamed.isEmpty { parts.append("Renamed: \(renamed.joined(separator: ", "))") }
-        parts.append("This regenerates all 8 rounds.")
+        parts.append("A new 10-round schedule will be created for the updated player list.")
         return parts.joined(separator: " ")
     }
 }

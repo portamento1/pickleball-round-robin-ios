@@ -38,6 +38,7 @@ final class LocalPersistenceTests: XCTestCase {
         XCTAssertEqual(loaded.currentRoundMarker, 3)
         XCTAssertEqual(loaded.schedule?.seed, 11)
         XCTAssertEqual(loaded.schedule?.rounds, schedule.rounds)
+        XCTAssertEqual(loaded.schedule?.rounds.count, 10)
         XCTAssertEqual(loaded.schedule?.players, players)
     }
 

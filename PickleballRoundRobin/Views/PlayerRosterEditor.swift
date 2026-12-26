@@ -21,12 +21,14 @@ struct PlayerRosterEditor: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.red)
                     .accessibilityLabel(feedback)
+            } else if RosterCapacity.isAtCapacity(players.count) {
+                Text("Maximum 40 players reached")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("Maximum 40 players reached")
             }
             characterLimit
             pasteAndSummary
-            if players.count > 40 {
-                warningBanner
-            }
             if players.isEmpty {
                 Text("Add at least 4 players to generate a schedule.")
                     .font(.body)
@@ -50,7 +52,14 @@ struct PlayerRosterEditor: View {
                     if newValue.count > PlayerNameParser.maxNameLength {
                         draft = String(newValue.prefix(PlayerNameParser.maxNameLength))
                     }
-                    feedback = nil
+                    if !RosterCapacity.isAtCapacity(players.count) {
+                        feedback = nil
+                    }
+                }
+                .onChange(of: players.count) { _, count in
+                    if !RosterCapacity.isAtCapacity(count), feedback == "Maximum 40 players reached" {
+                        feedback = nil
+                    }
                 }
                 .accessibilityLabel("Player name")
 
@@ -103,23 +112,18 @@ struct PlayerRosterEditor: View {
         }
     }
 
-    private var warningBanner: some View {
-        Label("Large group: \(players.count) players. Generation may take a few seconds.", systemImage: "exclamationmark.triangle.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.byeAmber.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .accessibilityLabel("Warning: more than 40 players")
-    }
-
     private func addCurrentDraft() {
+        if RosterCapacity.isAtCapacity(players.count) {
+            feedback = "Maximum 40 players reached"
+            Haptics.warning()
+            return
+        }
         let result = PlayerNameParser.validateSingleAdd(draft, existing: players.map(\.name))
         switch result {
         case .valid(let name):
             players.append(Player(name: name))
             draft = ""
-            feedback = nil
+            feedback = RosterCapacity.isAtCapacity(players.count) ? "Maximum 40 players reached" : nil
             addFieldFocused = true
             onPersist()
             Haptics.light()
